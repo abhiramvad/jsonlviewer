@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat JSONL Viewer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background-color: #f5f5f5;
+            color: #333;
+        }
+
+        .header {
+            background: #fff;
+            border-bottom: 1px solid #e0e0e0;
+            padding: 1rem;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        .search-container {
+            max-width: 1200px;
+            margin: 0 auto;
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+        }
+
+        .search-input {
+            flex: 1;
+            padding: 0.5rem;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+
+        .file-input {
+            padding: 0.5rem;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            background: #fff;
+        }
+
+        .stats {
+            font-size: 12px;
+            color: #666;
+            white-space: nowrap;
+        }
+
+        .main-content {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 1rem;
+        }
+
+        .message-container {
+            background: #fff;
+            border-radius: 8px;
+            margin-bottom: 1rem;
+            border: 1px solid #e0e0e0;
+            overflow: hidden;
+        }
+
+        .message-header {
+            background: #f8f9fa;
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid #e0e0e0;
+            display: flex;
+            justify-content: between;
+            align-items: center;
+            font-size: 12px;
+            color: #666;
+        }
+
+        .message-meta {
+            display: flex;
+            gap: 1rem;
+            flex: 1;
+        }
+
+        .message-role {
+            font-weight: 600;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 11px;
+            text-transform: uppercase;
+        }
+
+        .role-user {
+            background: #e3f2fd;
+            color: #1976d2;
+        }
+
+        .role-assistant {
+            background: #f3e5f5;
+            color: #7b1fa2;
+        }
+
+        .message-content {
+            padding: 1rem;
+            line-height: 1.6;
+        }
+
+        .message-content pre {
+            background: #f5f5f5;
+            padding: 1rem;
+            border-radius: 4px;
+            overflow-x: auto;
+            margin: 0.5rem 0;
+        }
+
+        .message-content code {
+            background: #f5f5f5;
+            padding: 0.2rem 0.4rem;
+            border-radius: 3px;
+            font-family: 'Monaco', 'Consolas', monospace;
+            font-size: 0.9em;
+        }
+
+        .highlight {
+            background: #ffeb3b;
+            padding: 0.1rem 0.2rem;
+            border-radius: 2px;
+        }
+
+        .no-results {
+            text-align: center;
+            padding: 2rem;
+            color: #666;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 2rem;
+            color: #666;
+        }
+
+        .collapse-btn {
+            background: none;
+            border: none;
+            cursor: pointer;
+            color: #666;
+            font-size: 12px;
+            padding: 0.25rem 0.5rem;
+            border-radius: 3px;
+            transition: background-color 0.2s;
+        }
+
+        .collapse-btn:hover {
+            background: #e0e0e0;
+        }
+
+        .message-content.collapsed {
+            display: none;
+        }
+
+        .json-content {
+            background: #f8f9fa;
+            border: 1px solid #e0e0e0;
+            padding: 0.5rem;
+            border-radius: 4px;
+            font-family: 'Monaco', 'Consolas', monospace;
+            font-size: 12px;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="search-container">
+            <input type="file" id="fileInput" class="file-input" accept=".jsonl" />
+            <input type="text" id="searchInput" class="search-input" placeholder="Search messages..." />
+            <div class="stats" id="stats">No file loaded</div>
+        </div>
+    </div>
+
+    <div class="main-content">
+        <div id="content">
+            <div class="loading">Select a JSONL file to start browsing</div>
+        </div>
+    </div>
+
+    <script>
+        class ChatViewer {
+            constructor() {
+                this.messages = [];
+                this.filteredMessages = [];
+                this.currentSearchTerm = '';
+                
+                this.fileInput = document.getElementById('fileInput');
+                this.searchInput = document.getElementById('searchInput');
+                this.content = document.getElementById('content');
+                this.stats = document.getElementById('stats');
+                
+                this.setupEventListeners();
+            }
+            
+            setupEventListeners() {
+                this.fileInput.addEventListener('change', (e) => this.handleFileLoad(e));
+                this.searchInput.addEventListener('input', (e) => this.handleSearch(e));
+            }
+            
+            async handleFileLoad(event) {
+                const file = event.target.files[0];
+                if (!file) return;
+                
+                this.content.innerHTML = '<div class="loading">Loading and parsing file...</div>';
+                
+                try {
+                    const text = await file.text();
+                    this.parseJsonl(text);
+                    this.updateStats();
+                    this.renderMessages();
+                } catch (error) {
+                    this.content.innerHTML = `<div class="no-results">Error loading file: ${error.message}</div>`;
+                }
+            }
+            
+            parseJsonl(text) {
+                this.messages = [];
+                const lines = text.trim().split('\n');
+                
+                for (let i = 0; i < lines.length; i++) {
+                    try {
+                        const line = lines[i].trim();
+                        if (line) {
+                            const parsed = JSON.parse(line);
+                            this.messages.push({
+                                ...parsed,
+                                lineNumber: i + 1
+                            });
+                        }
+                    } catch (error) {
+                        console.warn(`Error parsing line ${i + 1}:`, error);
+                    }
+                }
+                
+                this.filteredMessages = [...this.messages];
+            }
+            
+            handleSearch(event) {
+                this.currentSearchTerm = event.target.value.toLowerCase();
+                this.filterMessages();
+                this.updateStats();
+                this.renderMessages();
+            }
+            
+            filterMessages() {
+                if (!this.currentSearchTerm) {
+                    this.filteredMessages = [...this.messages];
+                    return;
+                }
+                
+                this.filteredMessages = this.messages.filter(msg => {
+                    const searchableText = [
+                        msg.type,
+                        msg.message?.role,
+                        this.getMessageContent(msg),
+                        msg.uuid,
+                        msg.sessionId,
+                        msg.timestamp
+                    ].join(' ').toLowerCase();
+                    
+                    return searchableText.includes(this.currentSearchTerm);
+                });
+            }
+            
+            getMessageContent(msg) {
+                if (!msg.message) return '';
+                
+                if (typeof msg.message.content === 'string') {
+                    return msg.message.content;
+                }
+                
+                if (Array.isArray(msg.message.content)) {
+                    return msg.message.content.map(item => {
+                        if (typeof item === 'string') return item;
+                        if (item.text) return item.text;
+                        if (item.type === 'tool_use') return `Tool: ${item.name}`;
+                        return JSON.stringify(item);
+                    }).join(' ');
+                }
+                
+                return JSON.stringify(msg.message.content);
+            }
+            
+            updateStats() {
+                const total = this.messages.length;
+                const filtered = this.filteredMessages.length;
+                const searchText = this.currentSearchTerm ? ` (filtered)` : '';
+                this.stats.textContent = `${filtered}${searchText} of ${total} messages`;
+            }
+            
+            renderMessages() {
+                if (this.filteredMessages.length === 0) {
+                    if (this.currentSearchTerm) {
+                        this.content.innerHTML = '<div class="no-results">No messages found matching your search</div>';
+                    } else {
+                        this.content.innerHTML = '<div class="no-results">No messages to display</div>';
+                    }
+                    return;
+                }
+                
+                const html = this.filteredMessages.map(msg => this.renderMessage(msg)).join('');
+                this.content.innerHTML = html;
+                
+                // Add collapse event listeners
+                document.querySelectorAll('.collapse-btn').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        const content = e.target.closest('.message-container').querySelector('.message-content');
+                        content.classList.toggle('collapsed');
+                        e.target.textContent = content.classList.contains('collapsed') ? 'Expand' : 'Collapse';
+                    });
+                });
+            }
+            
+            renderMessage(msg) {
+                const role = msg.message?.role || msg.type || 'unknown';
+                const roleClass = role === 'user' ? 'role-user' : 'role-assistant';
+                const timestamp = new Date(msg.timestamp).toLocaleString();
+                const content = this.getMessageContent(msg);
+                const highlightedContent = this.highlightSearchTerm(this.formatContent(content));
+                
+                return `
+                    <div class="message-container">
+                        <div class="message-header">
+                            <div class="message-meta">
+                                <span class="message-role ${roleClass}">${role}</span>
+                                <span>Line ${msg.lineNumber}</span>
+                                <span>${timestamp}</span>
+                                <span>UUID: ${msg.uuid}</span>
+                            </div>
+                            <button class="collapse-btn">Collapse</button>
+                        </div>
+                        <div class="message-content">
+                            ${highlightedContent}
+                            ${this.renderJsonData(msg)}
+                        </div>
+                    </div>
+                `;
+            }
+            
+            formatContent(content) {
+                if (!content) return '<em>No content</em>';
+                
+                // Basic markdown-style formatting
+                return content
+                    .replace(/\n/g, '<br>')
+                    .replace(/`([^`]+)`/g, '<code>$1</code>')
+                    .replace(/```([^```]+)```/g, '<pre>$1</pre>');
+            }
+            
+            highlightSearchTerm(content) {
+                if (!this.currentSearchTerm) return content;
+                
+                const regex = new RegExp(`(${this.escapeRegex(this.currentSearchTerm)})`, 'gi');
+                return content.replace(regex, '<span class="highlight">$1</span>');
+            }
+            
+            escapeRegex(string) {
+                return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            }
+            
+            renderJsonData(msg) {
+                const jsonData = { ...msg };
+                delete jsonData.lineNumber; // Remove our added property
+                
+                return `
+                    <details style="margin-top: 1rem;">
+                        <summary style="cursor: pointer; color: #666; font-size: 12px;">Raw JSON Data</summary>
+                        <div class="json-content">${JSON.stringify(jsonData, null, 2)}</div>
+                    </details>
+                `;
+            }
+        }
+        
+        // Initialize the viewer
+        new ChatViewer();
+    </script>
+</body>
+</html>
